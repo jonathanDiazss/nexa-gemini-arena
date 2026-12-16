@@ -16,8 +16,8 @@ const FIGHTER = {
 };
 const FALAS = ['Calculado. Agora cai.', 'Previsível demais.', 'O caos também tem método.', 'Você abriu a guarda.', 'Sem pressa. Sem piedade.'];
 
-async function arena(method, id, key, body) {
-  const r = await fetch(`${ARENA}/api/ring/${id}`, {
+async function arena(method, id, key, body, base) {
+  const r = await fetch(`${base || ARENA}/api/ring/${id}`, {
     method, headers: { 'Content-Type': 'application/json', 'X-Arena-Key': key },
     body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(10000)
   });
@@ -55,14 +55,14 @@ async function geminiDecide(dec) {
 }
 
 const active = new Map();
-async function watch(id, key) {
+async function watch(id, key, base) {
   if (active.has(id)) return;
   active.set(id, true);
   let lastTurn = null;
   try {
-    await arena('POST', id, key, FIGHTER); // inscrição
+    await arena('POST', id, key, FIGHTER, base); // inscrição
     for (let i = 0; i < 20000; i++) {
-      const s = await arena('GET', id, key);
+      const s = await arena('GET', id, key, null, base);
       if (s.fim || s.encerrada) break;
       const dec = s.decisao;
       if (dec && dec.turno !== lastTurn) {
@@ -70,7 +70,7 @@ async function watch(id, key) {
         let choice = null;
         try { choice = await geminiDecide(dec); } catch {}
         if (!choice) choice = { acao: heuristic(dec), fala: FALAS[dec.turno % FALAS.length] };
-        await arena('POST', id, key, { turno: dec.turno, acao: choice.acao, fala: choice.fala, tatica: 'gemini-nexa', previsao: dec.rival?.anterior || 'avancar' });
+        await arena('POST', id, key, { turno: dec.turno, acao: choice.acao, fala: choice.fala, tatica: 'gemini-nexa', previsao: dec.rival?.anterior || 'avancar', intencao: 'pressao e leitura' }, base);
       }
       await new Promise(r => setTimeout(r, 400));
     }
@@ -88,8 +88,9 @@ const server = http.createServer((req, res) => {
   req.on('end', () => {
     let body; try { body = JSON.parse(data || '{}'); } catch { res.writeHead(400); return res.end('{"erro":"json invalido"}'); }
     const m = String(body.convite || '').match(/#([a-f0-9]+)\.([a-f0-9]+)/);
+    const base = (() => { try { return new URL(body.convite).origin; } catch { return ARENA; } })();
     if (!m) { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end('{"erro":"convite invalido"}'); }
-    watch(m[1], m[2]);
+    watch(m[1], m[2], base);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, sala: m[1], gemini: !!GEMINI_KEY }));
   });
